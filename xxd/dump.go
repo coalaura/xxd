@@ -23,17 +23,21 @@ func Dump(in io.Reader, out io.Writer, opts Options) error {
 
 	bw := bufio.NewWriter(out)
 
-	defer bw.Flush()
+	var dumpErr error
 
 	if opts.Include {
-		return dumpInclude(in, bw, opts)
+		dumpErr = dumpInclude(in, bw, opts)
+	} else if opts.Plain {
+		dumpErr = dumpPlain(in, bw, opts)
+	} else {
+		dumpErr = dumpStandard(in, bw, opts)
 	}
 
-	if opts.Plain {
-		return dumpPlain(in, bw, opts)
+	if flushErr := bw.Flush(); dumpErr == nil {
+		dumpErr = flushErr
 	}
 
-	return dumpStandard(in, bw, opts)
+	return dumpErr
 }
 
 func dumpStandard(in io.Reader, bw *bufio.Writer, opts Options) error {
@@ -153,7 +157,7 @@ func writeStandardLine(bw *bufio.Writer, lineBuf []byte, chunk []byte, offset in
 
 	lineBuf = lineBuf[:0]
 
-	lineBuf = appendHex(lineBuf, uint64(offset), 8, hexAlpha)
+	lineBuf = appendHex(lineBuf, uint64(offset+opts.DisplayOffset), 8, hexAlpha)
 	lineBuf = append(lineBuf, ':', ' ')
 
 	for i := range opts.Cols {
@@ -208,39 +212,79 @@ func writeStandardLine(bw *bufio.Writer, lineBuf []byte, chunk []byte, offset in
 }
 
 func dumpPlain(in io.Reader, bw *bufio.Writer, opts Options) error {
-	buf := make([]byte, opts.Cols)
+	readSize := opts.Cols
+	if readSize <= 0 {
+		readSize = 32 * 1024
+	}
+
+	buf := make([]byte, readSize)
 
 	hexAlpha := HexLower
 	if opts.Upper {
 		hexAlpha = HexUpper
 	}
 
-	var total int64
+	var (
+		total    int64
+		onLine   int
+		wroteAny bool
+	)
 
 	for {
-		n, err := in.Read(buf)
+		readLen := len(buf)
+		if opts.Len != -1 {
+			remaining := opts.Len - total
+			if remaining <= 0 {
+				break
+			}
+
+			if int64(readLen) > remaining {
+				readLen = int(remaining)
+			}
+		}
+
+		n, err := in.Read(buf[:readLen])
 		if n > 0 {
-			if opts.Len != -1 && total+int64(n) > opts.Len {
-				n = int(opts.Len - total)
+			for _, b := range buf[:n] {
+				werr := bw.WriteByte(hexAlpha[b>>4])
+				if werr != nil {
+					return werr
+				}
+
+				werr = bw.WriteByte(hexAlpha[b&0x0F])
+				if werr != nil {
+					return werr
+				}
+
+				wroteAny = true
+
+				if opts.Cols > 0 {
+					onLine++
+					if onLine == opts.Cols {
+						werr = bw.WriteByte('\n')
+						if werr != nil {
+							return werr
+						}
+
+						onLine = 0
+					}
+				}
 			}
-
-			for i := range n {
-				b := buf[i]
-
-				bw.WriteByte(hexAlpha[b>>4])
-				bw.WriteByte(hexAlpha[b&0x0F])
-			}
-
-			bw.WriteByte('\n')
 
 			total += int64(n)
 		}
 
-		if err == io.EOF || (opts.Len != -1 && total >= opts.Len) {
+		if err == io.EOF {
 			break
 		}
 
 		if err != nil {
+			return err
+		}
+	}
+
+	if wroteAny && (opts.Cols == 0 || onLine != 0) {
+		if err := bw.WriteByte('\n'); err != nil {
 			return err
 		}
 	}

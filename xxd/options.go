@@ -1,24 +1,29 @@
 package xxd
 
 type Options struct {
-	VarName    string
-	Len        int64
-	RevertSeek int64
-	Seek       int64
-	Cols       int
-	GroupSize  int
-	Autoskip   bool
-	Bits       bool
-	EBCDIC     bool
-	Include    bool
-	Plain      bool
-	Revert     bool
-	SeekRel    bool
-	SeekEnd    bool
-	Upper      bool
+	VarName       string
+	Len           int64
+	RevertSeek    int64
+	Seek          int64
+	DisplayOffset int64
+	Cols          int
+	GroupSize     int
+	Autoskip      bool
+	Bits          bool
+	EBCDIC        bool
+	Include       bool
+	Plain         bool
+	Revert        bool
+	SeekRel       bool
+	SeekEnd       bool
+	Upper         bool
 }
 
 func (o *Options) resolveDefaults() {
+	if o.Bits {
+		o.Plain = false
+	}
+
 	if o.Bits {
 		if o.Cols == -1 {
 			o.Cols = 6
@@ -51,6 +56,14 @@ func (o *Options) resolveDefaults() {
 
 	if o.GroupSize == -1 {
 		o.GroupSize = 0
+	}
+
+	if o.Plain {
+		if o.Cols < 0 {
+			o.Cols = 30
+		}
+
+		return
 	}
 
 	if o.Cols <= 0 {
